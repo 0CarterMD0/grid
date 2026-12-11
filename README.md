@@ -11,4 +11,4 @@ That bumps `build.txt`, commits, tags `b<N>`, and pushes. Open tabs update withi
 
 The frozen loader is `loader.txt`:
 
-    https://cdn.jsdelivr.net/gh/0CarterMD0/grid@main/loader.txt
+    https://cdn.jsdelivr.net/gh/0CarterMD0/grid@b2/loader.txt
