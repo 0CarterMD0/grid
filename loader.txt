@@ -127,6 +127,14 @@ function apply(html, n) {
     document.head.appendChild(c);
   });
 
+  /* keep meta tags (theme-color, description, grid-build, …) but not viewport */
+  doc.head.querySelectorAll('meta').forEach(function (x) {
+    if ((x.getAttribute('name') || '').toLowerCase() === 'viewport') return;
+    var c = x.cloneNode(true);
+    c.setAttribute('data-ldr', '1');
+    document.head.appendChild(c);
+  });
+
   document.body.innerHTML = doc.body.innerHTML;
 
   document.body.querySelectorAll('[src]').forEach(function (x) {

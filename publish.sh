@@ -13,6 +13,11 @@ N=$(cat build.txt)
 N=$((N + 1))
 echo "$N" > build.txt
 
+# keep the page's self-check marker in sync with the tag
+if [ -f index.html ]; then
+  sed -i "s/\(name=\"grid-build\"[^>]*content=\"\)[0-9]*/\1$N/" index.html
+fi
+
 git add -A
 git commit -m "build $N" --allow-empty
 git tag -f "b$N"
