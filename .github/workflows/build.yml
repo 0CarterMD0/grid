@@ -1,0 +1,33 @@
+name: build
+
+# Tags every push to main with b<build.txt>. The loader watches those tags.
+# Bump build.txt before you push (publish.sh does it for you), or this
+# workflow does nothing when the tag already exists.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: tag this build
+        run: |
+          set -e
+          N=$(cat build.txt 2>/dev/null || echo 0)
+          if [ -z "$N" ]; then echo "no build.txt"; exit 0; fi
+          if git ls-remote --tags origin "refs/tags/b$N" | grep -q .; then
+            echo "tag b$N already exists — bump build.txt to publish"
+            exit 0
+          fi
+          git tag "b$N" "$GITHUB_SHA"
+          git push origin "b$N"
+          echo "tagged b$N at $GITHUB_SHA"

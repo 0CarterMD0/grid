@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>booting…</title>
+<style>
+  html,body{margin:0;background:#050505;color:#e8e8ea;font:14px/1.5 ui-monospace,SFMono-Regular,monospace}
+  #__boot{position:fixed;inset:0;display:grid;place-items:center;z-index:2147483647;background:#050505;
+          transition:opacity .25s;pointer-events:none}
+  #__boot .b{opacity:.6;letter-spacing:.22em;font-size:11px;text-transform:uppercase;text-align:center;line-height:1.9}
+  #__boot .e{color:#ff5f57;text-transform:none;letter-spacing:0;font-size:12px;max-width:70ch;opacity:.9}
+</style>
+</head>
+<body>
+<div id="__boot"><div class="b"><div>loading</div><div id="__bootmsg"></div></div></div>
+<script>
+/* ===========================================================================
+   frozen loader — never edit this file after the first upload.
+
+   The site lives in a public repo, served by jsDelivr (which sends
+   access-control-allow-origin: *). Each publish is a commit tagged b1, b2,
+   b3, … and the repo root is the site:
+
+       b1  -> commit with index.html v1
+       b2  -> commit with index.html v2
+       ...
+
+   jsDelivr caches branch names for 12 h, but a tag path nobody has asked for
+   yet resolves fresh. So the loader probes tags, finds the newest, and applies
+   it in place: same document, no iframe, no sandbox, no navigation, WebUSB ok.
+
+   Only these four values are site-specific.
+   =========================================================================== */
+(function () {
+'use strict';
+
+var CFG = {
+  user:  '0CarterMD0',     // jsDelivr owner
+  repo:  'grid',         // jsDelivr repo
+  entry: 'index.html',   // file at the repo root
+  boot:  1,              // lowest tag that exists (b1)
+  pollMs: 3000
+};
+
+function cdn(n) {
+  return 'https://cdn.jsdelivr.net/gh/' + CFG.user + '/' + CFG.repo + '@b' + n + '/';
+}
+
+var cur = 0;
+var busy = false, pending = 0;
+var bootEl = document.getElementById('__boot');
+var bootMsg = document.getElementById('__bootmsg');
+
+/* ---------------- helpers ---------------- */
+function say(msg, isErr) {
+  if (!bootMsg) return;
+  bootMsg.textContent = msg || '';
+  bootMsg.style.color = isErr ? '#ff5f57' : '';
+}
+function hideBoot() {
+  if (!bootEl) return;
+  bootEl.style.opacity = '0';
+  setTimeout(function () { if (bootEl && bootEl.parentNode) bootEl.parentNode.removeChild(bootEl); }, 300);
+  bootEl = null;
+}
+function isAbs(u) {
+  return /^(?:[a-z][a-z0-9+.-]*:|\/\/|#|data:|blob:)/i.test(u || '');
+}
+function resolve(base, u) {
+  if (!u || isAbs(u)) return u;
+  if (u.charAt(0) === '/') return base + u.slice(1);
+  return base + u.replace(/^\.\//, '');
+}
+function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+/* A tag that does not exist yet answers with an uncached 404, so this is a
+   live "has the next build been published?" probe. */
+async function exists(n) {
+  try {
+    var r = await fetch(cdn(n) + CFG.entry, { method: 'HEAD', cache: 'no-store' });
+    return r.ok;
+  } catch (e) {
+    return false;
+  }
+}
+
+/* highest build, assuming every number from boot upwards exists */
+async function latest() {
+  var n = CFG.boot;
+  if (!(await exists(n))) return n;
+  var lo = n, step = 1, hi = n + 1;
+  while (await exists(hi)) { lo = hi; step *= 2; hi = n + step; }
+  while (hi - lo > 1) {
+    var mid = (lo + hi) >> 1;
+    if (await exists(mid)) lo = mid; else hi = mid;
+  }
+  return lo;
+}
+
+/* optional self-check: <meta name="grid-build" content="7"> must match the tag */
+function declaredBuild(html) {
+  var m = /<meta[^>]+name\s*=\s*["']grid-build["'][^>]*content\s*=\s*["'](\d+)["']/i.exec(html);
+  return m ? parseInt(m[1], 10) : null;
+}
+
+/* ---------------- render ---------------- */
+function apply(html, n) {
+  var doc = new DOMParser().parseFromString(html, 'text/html');
+  if (!doc || !doc.body) throw new Error('bad html');
+
+  document.title = doc.title || document.title;
+
+  var md = doc.querySelector('meta[name=viewport]');
+  if (md) {
+    var vm = document.querySelector('meta[name=viewport]');
+    if (vm) vm.setAttribute('content', md.getAttribute('content'));
+  }
+
+  var base = cdn(n);
+
+  document.head.querySelectorAll('[data-ldr]').forEach(function (x) { x.remove(); });
+  doc.head.querySelectorAll('link[rel=stylesheet],link[rel=preload],style').forEach(function (x) {
+    var c = x.cloneNode(true);
+    c.setAttribute('data-ldr', '1');
+    if (c.tagName === 'LINK' && c.getAttribute('href')) c.setAttribute('href', resolve(base, c.getAttribute('href')));
+    document.head.appendChild(c);
+  });
+
+  document.body.innerHTML = doc.body.innerHTML;
+
+  document.body.querySelectorAll('[src]').forEach(function (x) {
+    x.setAttribute('src', resolve(base, x.getAttribute('src')));
+  });
+  document.body.querySelectorAll('link[href]').forEach(function (x) {
+    x.setAttribute('href', resolve(base, x.getAttribute('href')));
+  });
+  document.body.querySelectorAll('img[data-src],source[data-src]').forEach(function (x) {
+    x.setAttribute('src', resolve(base, x.getAttribute('data-src')));
+  });
+  document.body.querySelectorAll('form[action]').forEach(function (x) {
+    if (!isAbs(x.getAttribute('action'))) x.setAttribute('action', resolve(base, x.getAttribute('action')));
+  });
+
+  /* scripts never execute from innerHTML -> rebuild them in order */
+  var old = Array.prototype.slice.call(document.body.querySelectorAll('script'));
+  old.forEach(function (s) { s.remove(); });
+  var i = 0;
+  (function next() {
+    if (i >= old.length) { hideBoot(); return; }
+    var src = old[i++], s = document.createElement('script');
+    Array.prototype.forEach.call(src.attributes, function (a) {
+      if (a.name === 'src') return;
+      s.setAttribute(a.name, a.value);
+    });
+    if (src.getAttribute('src')) {
+      s.src = resolve(base, src.getAttribute('src'));
+      s.onload = next;
+      s.onerror = next;
+      document.body.appendChild(s);
+    } else {
+      s.textContent = src.textContent;
+      document.body.appendChild(s);
+      next();
+    }
+  })();
+
+  cur = n;
+  window.__grid = window.__grid || {};
+  window.__grid.build = n;
+}
+
+/* ---------------- load ---------------- */
+async function load(n) {
+  if (!n) return;
+  if (busy) { pending = n; return; }
+  busy = true;
+  try {
+    var html = null;
+    for (var attempt = 0; attempt < 4; attempt++) {
+      say('build ' + n);
+      try {
+        var r = await fetch(cdn(n) + CFG.entry, { cache: 'force-cache' });
+        if (!r.ok) throw new Error('http ' + r.status);
+        html = await r.text();
+        if (!html || html.length < 20) throw new Error('empty response');
+        var d = declaredBuild(html);
+        /* a just-created tag can briefly resolve to the wrong tree; wait it out */
+        if (d !== null && d !== n) { html = null; throw new Error('tag not ready'); }
+        break;
+      } catch (e) {
+        if (attempt === 3) throw e;
+        await sleep(2000);
+        /* bypass any stale edge entry on retry */
+        try { await fetch(cdn(n) + CFG.entry + '?r=' + attempt, { cache: 'no-store' }); } catch (x) {}
+      }
+    }
+    apply(html, n);
+  } catch (e) {
+    say('build ' + n + ' failed: ' + e.message + ' — retrying', true);
+    setTimeout(function () { busy = false; load(cur || CFG.boot); }, 4000);
+    return;
+  }
+  busy = false;
+  if (pending && pending !== cur) { var p = pending; pending = 0; load(p); }
+}
+
+/* ---------------- live discovery ---------------- */
+async function tick() {
+  if (busy) return;
+  try {
+    if (await exists(cur + 1)) {
+      var n = await latest();
+      if (n > cur) load(n);
+    }
+  } catch (e) {}
+}
+
+/* ---------------- debug / manual ---------------- */
+window.__loader = {
+  get build() { return cur; },
+  set: function (n) { n = parseInt(n, 10); if (n > 0) { CFG.boot = n; load(n); } },
+  reload: function () { load(cur || CFG.boot); }
+};
+
+/* ---------------- go ---------------- */
+if (window.top !== window) {
+  window.__grid = window.__grid || {};
+  window.__grid.framed = true;
+  try { console.warn('[loader] running inside a frame — WebUSB and full APIs may be unavailable'); } catch (e) {}
+}
+
+latest().then(function (n) { load(n); });
+setInterval(tick, CFG.pollMs);
+setTimeout(hideBoot, 12000); // never trap the user
+
+})();
+</script>
+</body>
+</html>
